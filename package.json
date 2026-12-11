@@ -24,7 +24,9 @@
     "test:cp": "tsx tests/cp_flow_test.ts",
     "test:cp-ratelimit": "tsx tests/cp_rate_limit_test.ts",
     "test:body-parsing": "tsx tests/body_parsing_test.ts",
-    "test:cp-track": "tsx tests/cp_track_test.ts"
+    "test:cp-track": "tsx tests/cp_track_test.ts",
+    "test:unpaid": "tsx tests/unpaid_booking_test.ts",
+    "test:webhook-disabled": "tsx tests/webhook_disabled_test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

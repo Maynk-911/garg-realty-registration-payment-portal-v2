@@ -2,6 +2,7 @@ import React from 'react';
 import { Project } from '../types.js';
 import { PANGOT_ID, DHOLERA_ID } from '../bookingOptions.js';
 import { ArrowRight, Handshake, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import { UnpaidBookingHomeSection } from '../components/UnpaidBookingHomeSection.js';
 
 interface ProjectSelectionProps {
   projects: Project[];
@@ -180,6 +181,9 @@ export const ProjectSelection: React.FC<ProjectSelectionProps> = ({ projects }) 
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </a>
         </div>
+
+        {/* "Book Without Payment" (temporary feature): hidden automatically when UNPAID_BOOKINGS_ENABLED="false" */}
+        <UnpaidBookingHomeSection />
       </section>
     </div>
   );

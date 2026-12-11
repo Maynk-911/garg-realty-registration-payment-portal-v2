@@ -3,7 +3,8 @@
 //   - JsonStore  (src/server/jsonStore.ts): local development only (data/db.json)
 import {
   Project, Registration, PaymentRecord, WebhookEvent, AuditLog, AdminUser,
-  CpApplication, CpDocument, CpDocumentMeta, CpPartner, CpStatusHistoryEntry, CpNotification
+  CpApplication, CpDocument, CpDocumentMeta, CpPartner, CpStatusHistoryEntry, CpNotification,
+  UnpaidBookingApplication, UnpaidBooking
 } from '../types.js';
 
 export type AdminRecord = AdminUser & { passwordHash: string };
@@ -98,6 +99,38 @@ export interface Store {
   saveCpNotification(notification: CpNotification): Promise<void>;
   getCpNotification(id: string): Promise<CpNotification | null>;
   listCpNotifications(applicationId: string): Promise<CpNotification[]>;
+
+  // "Book Without Payment" (temporary feature, src/server/unpaidBookingRoutes.ts). Own tables only; never touches
+  // registrations or payments. Remove this block together with the feature.
+  /** Next value of an atomic sequence (never reused) */
+  nextUnpaidSequence(name: 'unpaid_application_seq' | 'unpaid_booking_seq'): Promise<number>;
+  /** Inserts a new application (DuplicateRecordError on a reference / submission-id clash) */
+  createUnpaidApplication(application: UnpaidBookingApplication): Promise<void>;
+  /** Updates status, review fields, booking link and e-mail outcome */
+  updateUnpaidApplication(application: UnpaidBookingApplication): Promise<void>;
+  getUnpaidApplication(id: string): Promise<UnpaidBookingApplication | null>;
+  /** Same as getUnpaidApplication, but locks the row until the surrounding transaction ends (MySQL) */
+  getUnpaidApplicationForUpdate(id: string): Promise<UnpaidBookingApplication | null>;
+  getUnpaidApplicationByRef(applicationRef: string): Promise<UnpaidBookingApplication | null>;
+  getUnpaidApplicationBySubmissionId(clientSubmissionId: string): Promise<UnpaidBookingApplication | null>;
+  /** A PENDING_APPROVAL application for this project with the same mobile number or e-mail */
+  findPendingUnpaidApplication(projectId: string, mobile: string, email: string): Promise<UnpaidBookingApplication | null>;
+  listUnpaidApplications(filter: UnpaidApplicationFilter): Promise<{ items: UnpaidBookingApplication[]; total: number }>;
+  countUnpaidApplicationsByStatus(): Promise<Record<string, number>>;
+  /** Inserts the booking (DuplicateRecordError if the application already has one, or the Booking ID exists) */
+  createUnpaidBooking(booking: UnpaidBooking): Promise<void>;
+  getUnpaidBookingByApplication(applicationId: string): Promise<UnpaidBooking | null>;
+  listUnpaidBookings(projectId?: string): Promise<UnpaidBooking[]>;
+}
+
+export interface UnpaidApplicationFilter {
+  /** Name, reference, Booking ID, mobile number or e-mail */
+  search?: string;
+  status?: string;
+  projectId?: string;
+  /** 1-based; omit page/pageSize to get every match (CSV export) */
+  page?: number;
+  pageSize?: number;
 }
 
 export interface CpApplicationFilter {

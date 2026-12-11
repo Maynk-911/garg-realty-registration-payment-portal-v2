@@ -4,11 +4,12 @@ import path from 'path';
 import crypto from 'crypto';
 import {
   Project, Registration, PaymentRecord, WebhookEvent, AuditLog,
-  CpApplication, CpDocument, CpDocumentMeta, CpPartner, CpStatusHistoryEntry, CpNotification
+  CpApplication, CpDocument, CpDocumentMeta, CpPartner, CpStatusHistoryEntry, CpNotification,
+  UnpaidBookingApplication, UnpaidBooking
 } from '../types.js';
 import { PANGOT_ID, DHOLERA_ID, PUBLIC_PROJECT_IDS } from '../bookingOptions.js';
 import { APP_ROOT } from './loadEnv.js';
-import { Store, AdminRecord, RegistrationFilter, CpApplicationFilter, DuplicateRecordError } from './store.js';
+import { Store, AdminRecord, RegistrationFilter, CpApplicationFilter, UnpaidApplicationFilter, DuplicateRecordError } from './store.js';
 import { SEED_PROJECTS, DHOLERA_SEED, withPangotFixedConfig, configuredAdmin } from './seed.js';
 import { cpReferenceSuffix } from './cpReference.js';
 
@@ -19,13 +20,16 @@ interface DatabaseSchema {
   webhook_events: Record<string, WebhookEvent>;
   audit_logs: Record<string, AuditLog>;
   admin_users: Record<string, AdminRecord>;
-  counters: { registration_seq: number; cp_application_seq?: number; cp_partner_seq?: number };
+  counters: { registration_seq: number; cp_application_seq?: number; cp_partner_seq?: number; unpaid_application_seq?: number; unpaid_booking_seq?: number };
   // Channel Partner onboarding (documents are kept base64-encoded in this development file)
   cp_applications?: Record<string, CpApplication>;
   cp_documents?: Record<string, CpDocumentMeta & { content_base64: string }>;
   cp_partners?: Record<string, CpPartner>;
   cp_status_history?: Record<string, CpStatusHistoryEntry>;
   cp_notifications?: Record<string, CpNotification>;
+  // "Book Without Payment" (temporary feature)
+  unpaid_booking_applications?: Record<string, UnpaidBookingApplication>;
+  unpaid_bookings?: Record<string, UnpaidBooking>;
 }
 
 type CpTables = Required<Pick<DatabaseSchema, 'cp_applications' | 'cp_documents' | 'cp_partners' | 'cp_status_history' | 'cp_notifications'>>;
@@ -374,5 +378,100 @@ export class JsonStore implements Store {
   async listCpNotifications(applicationId: string) {
     return clone(Object.values(this.cp.cp_notifications).filter(n => n.application_id === applicationId)
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)));
+  }
+
+  // --- "Book Without Payment" (temporary feature; same rules as the MySQL tables and unique keys) ---
+  private get unpaidApps(): Record<string, UnpaidBookingApplication> {
+    return (this.data.unpaid_booking_applications ||= {});
+  }
+  private get unpaidBookings(): Record<string, UnpaidBooking> {
+    return (this.data.unpaid_bookings ||= {});
+  }
+
+  async nextUnpaidSequence(name: 'unpaid_application_seq' | 'unpaid_booking_seq') {
+    let seq = 0;
+    this.mutate(() => { seq = this.data.counters[name] = (this.data.counters[name] || 0) + 1; });
+    return seq;
+  }
+
+  async createUnpaidApplication(application: UnpaidBookingApplication) {
+    const all = Object.values(this.unpaidApps);
+    if (all.some(a => a.id === application.id || a.application_ref.toUpperCase() === application.application_ref.toUpperCase())) {
+      throw new DuplicateRecordError('Duplicate application reference', 'uq_unpaid_applications_ref');
+    }
+    if (application.client_submission_id && all.some(a => a.client_submission_id === application.client_submission_id)) {
+      throw new DuplicateRecordError('Duplicate submission', 'uq_unpaid_applications_submission');
+    }
+    this.mutate(() => { this.unpaidApps[application.id] = clone(application); });
+  }
+
+  async updateUnpaidApplication(a: UnpaidBookingApplication) {
+    this.mutate(() => {
+      const stored = this.unpaidApps[a.id];
+      if (!stored) return;
+      Object.assign(stored, {
+        status: a.status, decision_reason: a.decision_reason, reviewed_by: a.reviewed_by, reviewed_at: a.reviewed_at,
+        booking_id: a.booking_id, booking_number: a.booking_number, decision_email_status: a.decision_email_status, updated_at: a.updated_at
+      });
+    });
+  }
+
+  async getUnpaidApplication(id: string) { return clone(this.unpaidApps[id] || null); }
+  async getUnpaidApplicationForUpdate(id: string) { return this.getUnpaidApplication(id); }
+  async getUnpaidApplicationByRef(applicationRef: string) {
+    const ref = applicationRef.toUpperCase();
+    return clone(Object.values(this.unpaidApps).find(a => a.application_ref.toUpperCase() === ref) || null);
+  }
+  async getUnpaidApplicationBySubmissionId(clientSubmissionId: string) {
+    return clone(Object.values(this.unpaidApps).find(a => a.client_submission_id === clientSubmissionId) || null);
+  }
+
+  async findPendingUnpaidApplication(projectId: string, mobile: string, email: string) {
+    const e = email.toLowerCase();
+    return clone(Object.values(this.unpaidApps).sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .find(a => a.project_id === projectId && a.status === 'PENDING_APPROVAL' && (a.mobile === mobile || a.email.toLowerCase() === e)) || null);
+  }
+
+  async listUnpaidApplications(filter: UnpaidApplicationFilter) {
+    let list = Object.values(this.unpaidApps);
+    const search = filter.search?.trim().toLowerCase();
+    if (search) {
+      const digits = search.replace(/\D/g, '');
+      list = list.filter(a =>
+        a.application_ref.toLowerCase().includes(search) || a.full_name.toLowerCase().includes(search) ||
+        a.email.toLowerCase().includes(search) || (a.booking_number || '').toLowerCase().includes(search) ||
+        (digits.length >= 4 && a.mobile.includes(digits.slice(-10))));
+    }
+    if (filter.status && filter.status !== 'all') list = list.filter(a => a.status === filter.status);
+    if (filter.projectId && filter.projectId !== 'all') list = list.filter(a => a.project_id === filter.projectId);
+    list.sort((x, y) => y.created_at.localeCompare(x.created_at) || y.id.localeCompare(x.id));
+    const total = list.length;
+    if (filter.page && filter.pageSize) list = list.slice((filter.page - 1) * filter.pageSize, filter.page * filter.pageSize);
+    return { items: clone(list), total };
+  }
+
+  async countUnpaidApplicationsByStatus() {
+    const counts: Record<string, number> = {};
+    for (const a of Object.values(this.unpaidApps)) counts[a.status] = (counts[a.status] || 0) + 1;
+    return counts;
+  }
+
+  async createUnpaidBooking(booking: UnpaidBooking) {
+    const clash = Object.values(this.unpaidBookings).find(b =>
+      b.id === booking.id || b.booking_number === booking.booking_number || b.application_id === booking.application_id);
+    if (clash) {
+      throw new DuplicateRecordError('Duplicate unpaid booking',
+        clash.application_id === booking.application_id ? 'uq_unpaid_bookings_application' : 'uq_unpaid_bookings_number');
+    }
+    if (!this.unpaidApps[booking.application_id]) throw new Error(`Unpaid booking ${booking.id} refers to an unknown application`);
+    this.mutate(() => { this.unpaidBookings[booking.id] = clone(booking); });
+  }
+
+  async getUnpaidBookingByApplication(applicationId: string) {
+    return clone(Object.values(this.unpaidBookings).find(b => b.application_id === applicationId) || null);
+  }
+
+  async listUnpaidBookings(projectId?: string) {
+    return clone(Object.values(this.unpaidBookings).filter(b => !projectId || b.project_id === projectId).sort(byNewest));
   }
 }

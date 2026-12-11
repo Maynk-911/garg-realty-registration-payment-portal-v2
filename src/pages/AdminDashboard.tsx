@@ -27,6 +27,7 @@ import { Registration, PaymentRecord, AuditLog } from '../types.js';
 import { getPaymentStatusLabel, PANGOT_ID, DHOLERA_ID } from '../bookingOptions.js';
 import { AdminProjectsPanel } from '../components/AdminProjectsPanel.js';
 import { AdminCpPanel } from '../components/AdminCpPanel.js';
+import { AdminUnpaidApplicationsPanel } from '../components/AdminUnpaidApplicationsPanel.js';
 import { googleSignIn, initAuth, logoutGoogle, getAccessToken } from '../lib/googleAuth.js';
 
 interface AdminDashboardProps {
@@ -53,7 +54,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
   const [loginLoading, setLoginLoading] = useState(false);
 
   // Dashboard Data State
-  const [activeTab, setActiveTab] = useState<'overview' | 'registrations' | 'projects' | 'cp' | 'webhooks' | 'audit' | 'sheets'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'registrations' | 'projects' | 'cp' | 'unpaid' | 'webhooks' | 'audit' | 'sheets'>('overview');
   const [metrics, setMetrics] = useState<any>(null);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 15, totalPages: 1 });
@@ -634,7 +635,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
         </div>
 
         {/* Tab Navigation */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex gap-6 text-xs font-semibold overflow-x-auto whitespace-nowrap">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap gap-x-6 gap-y-0.5 text-xs font-semibold *:whitespace-nowrap">
           <button
             onClick={() => setActiveTab('overview')}
             className={`py-2.5 border-b-2 transition-colors cursor-pointer ${
@@ -700,6 +701,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
             }`}
           >
             CP / Broker Management
+          </button>
+          <button
+            onClick={() => setActiveTab('unpaid')}
+            className={`py-2.5 border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'unpaid' ? 'border-amber-400 text-amber-300' : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            Site Visit Pass Applications
           </button>
         </div>
       </header>
@@ -1194,6 +1203,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
         {/* CHANNEL PARTNER / BROKER ONBOARDING (separate from customer bookings) */}
         {activeTab === 'cp' && token && (
           <AdminCpPanel token={token} adminRole={adminUser?.role} onUnauthorized={handleLogout} />
+        )}
+
+        {/* "BOOK WITHOUT PAYMENT" APPLICATIONS (temporary feature, separate from bookings and CP) */}
+        {activeTab === 'unpaid' && token && (
+          <AdminUnpaidApplicationsPanel token={token} onUnauthorized={handleLogout} />
         )}
 
         {/* TAB 4: AUDIT TRAIL */}

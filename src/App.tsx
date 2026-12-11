@@ -17,6 +17,8 @@ import { ProjectSelection } from './pages/ProjectSelection.js';
 import { ProjectDetailsPage } from './pages/ProjectDetailsPage.js';
 import { CpRegistrationPage } from './pages/CpRegistrationPage.js';
 import { TrackCpApplicationPage } from './pages/TrackCpApplicationPage.js';
+import { UnpaidBookingApplicationPage } from './pages/UnpaidBookingApplicationPage.js';
+import { TrackUnpaidApplicationPage } from './pages/TrackUnpaidApplicationPage.js';
 import { PANGOT_ID, DHOLERA_ID } from './bookingOptions.js';
 import { Project, Registration } from './types.js';
 
@@ -76,6 +78,10 @@ export default function App() {
       setCurrentView('cp_registration');
     } else if (path === '/track-cp-application') {
       setCurrentView('track_cp');
+    } else if (path === '/book-without-payment') {
+      setCurrentView('unpaid_apply');
+    } else if (path === '/track-unpaid-application') {
+      setCurrentView('unpaid_track');
     } else {
       setCurrentView('landing');
     }
@@ -110,7 +116,8 @@ export default function App() {
       landing: '/', form: '/register', track: '/track', admin: '/admin',
       pangot: '/pangot', dholera: '/dholera', form_dholera: '/dholera/register',
       policy_terms: '/terms-and-conditions', policy_privacy: '/privacy-policy',
-      policy_refund: '/refund-policy', cp_registration: '/cp-registration', track_cp: '/track-cp-application', status: `/payment-status/${activeRegistrationId}`
+      policy_refund: '/refund-policy', cp_registration: '/cp-registration', track_cp: '/track-cp-application',
+      unpaid_apply: '/book-without-payment', unpaid_track: '/track-unpaid-application', status: `/payment-status/${activeRegistrationId}`
     };
     const path = paths[view];
     if (!path) return;
@@ -200,6 +207,14 @@ export default function App() {
         )}
         {currentView === 'track_cp' && (
           <TrackCpApplicationPage onNavigateHome={() => navigateTo('landing')} />
+        )}
+
+        {/* "Book Without Payment" (temporary, separate workflow: no payment, admin approval) */}
+        {currentView === 'unpaid_apply' && (
+          <UnpaidBookingApplicationPage onNavigateHome={() => navigateTo('landing')} />
+        )}
+        {currentView === 'unpaid_track' && (
+          <TrackUnpaidApplicationPage onNavigateHome={() => navigateTo('landing')} />
         )}
 
         {currentView === 'policy_terms' && (

@@ -5,17 +5,22 @@ import crypto from 'crypto';
 import mysql, { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import {
   Project, Registration, PaymentRecord, WebhookEvent, AuditLog, OwnershipPlan,
-  CpApplication, CpDocument, CpDocumentMeta, CpPartner, CpStatusHistoryEntry, CpNotification
+  CpApplication, CpDocument, CpDocumentMeta, CpPartner, CpStatusHistoryEntry, CpNotification,
+  UnpaidBookingApplication, UnpaidBooking
 } from '../types.js';
 import { PANGOT_ID, PUBLIC_PROJECT_IDS } from '../bookingOptions.js';
 import { APP_ROOT } from './loadEnv.js';
-import { Store, AdminRecord, RegistrationFilter, CpApplicationFilter, DuplicateRecordError, DatabaseUnavailableError } from './store.js';
+import { Store, AdminRecord, RegistrationFilter, CpApplicationFilter, UnpaidApplicationFilter, DuplicateRecordError, DatabaseUnavailableError } from './store.js';
 import { SEED_PROJECTS, withPangotFixedConfig, configuredAdmin } from './seed.js';
 import { cpReferenceSuffix } from './cpReference.js';
 
 /** Schema migrations after the base schema (database/schema.sql = version 1). Add new ones at the end. */
 const MIGRATIONS = [
-  { version: 2, file: 'migrations/002_cp_onboarding.sql' }
+  { version: 2, file: 'migrations/002_cp_onboarding.sql' },
+  // "Book Without Payment" (temporary feature): new tables only
+  { version: 3, file: 'migrations/003_unpaid_booking_applications.sql' },
+  // Entry pass form: connected employee name + preferred visit date (two NULLable columns on the feature's own table)
+  { version: 4, file: 'migrations/004_unpaid_application_visit_fields.sql' }
 ] as const;
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
@@ -715,6 +720,106 @@ export class MySqlStore implements Store {
     const rows = await this.q('SELECT * FROM cp_notifications WHERE application_id = ? ORDER BY created_at ASC, id ASC', [applicationId]);
     return rows.map(rowToCpNotification);
   }
+
+  // ---------- "Book Without Payment" (temporary feature; own tables only) ----------
+  async nextUnpaidSequence(name: 'unpaid_application_seq' | 'unpaid_booking_seq') {
+    return this.nextCounter(name);
+  }
+
+  async createUnpaidApplication(a: UnpaidBookingApplication) {
+    await this.q(
+      `INSERT INTO unpaid_booking_applications (${UNPAID_APP_COLUMNS.join(', ')}) VALUES (${UNPAID_APP_COLUMNS.map(() => '?').join(', ')})`,
+      unpaidApplicationToRow(a)
+    );
+  }
+
+  async updateUnpaidApplication(a: UnpaidBookingApplication) {
+    await this.q(
+      `UPDATE unpaid_booking_applications SET status = ?, decision_reason = ?, reviewed_by = ?, reviewed_at = ?, booking_id = ?, booking_number = ?,
+       decision_email_status = ?, updated_at = ? WHERE id = ?`,
+      [a.status, a.decision_reason ?? null, a.reviewed_by ?? null, toDbTime(a.reviewed_at), a.booking_id ?? null, a.booking_number ?? null,
+        a.decision_email_status ?? null, toDbTime(a.updated_at), a.id]
+    );
+  }
+
+  async getUnpaidApplication(id: string) {
+    const rows = await this.q('SELECT * FROM unpaid_booking_applications WHERE id = ?', [id]);
+    return rows[0] ? rowToUnpaidApplication(rows[0]) : null;
+  }
+
+  async getUnpaidApplicationForUpdate(id: string) {
+    const rows = await this.q(`SELECT * FROM unpaid_booking_applications WHERE id = ?${this.conn ? ' FOR UPDATE' : ''}`, [id]);
+    return rows[0] ? rowToUnpaidApplication(rows[0]) : null;
+  }
+
+  async getUnpaidApplicationByRef(applicationRef: string) {
+    // Unique key uq_unpaid_applications_ref; the column collation is case-insensitive
+    const rows = await this.q('SELECT * FROM unpaid_booking_applications WHERE application_ref = ? LIMIT 1', [applicationRef]);
+    return rows[0] ? rowToUnpaidApplication(rows[0]) : null;
+  }
+
+  async getUnpaidApplicationBySubmissionId(clientSubmissionId: string) {
+    const rows = await this.q('SELECT * FROM unpaid_booking_applications WHERE client_submission_id = ? LIMIT 1', [clientSubmissionId]);
+    return rows[0] ? rowToUnpaidApplication(rows[0]) : null;
+  }
+
+  async findPendingUnpaidApplication(projectId: string, mobile: string, email: string) {
+    const rows = await this.q(
+      `SELECT * FROM unpaid_booking_applications WHERE project_id = ? AND status = 'PENDING_APPROVAL' AND (mobile = ? OR email = ?)
+       ORDER BY created_at ASC LIMIT 1`,
+      [projectId, mobile, email]
+    );
+    return rows[0] ? rowToUnpaidApplication(rows[0]) : null;
+  }
+
+  async listUnpaidApplications(filter: UnpaidApplicationFilter) {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const search = filter.search?.trim();
+    if (search) {
+      const like = `%${likeEscape(search)}%`;
+      const digits = search.replace(/\D/g, '');
+      const clauses = ['application_ref LIKE ?', 'full_name LIKE ?', 'email LIKE ?', 'booking_number LIKE ?'];
+      params.push(like, like, like, like);
+      if (digits.length >= 4) { clauses.push('mobile LIKE ?'); params.push(`%${digits.slice(-10)}%`); }
+      where.push(`(${clauses.join(' OR ')})`);
+    }
+    if (filter.status && filter.status !== 'all') { where.push('status = ?'); params.push(filter.status); }
+    if (filter.projectId && filter.projectId !== 'all') { where.push('project_id = ?'); params.push(filter.projectId); }
+    const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+    const [countRow] = await this.q(`SELECT COUNT(*) AS total FROM unpaid_booking_applications${whereSql}`, params);
+    let sql = `SELECT * FROM unpaid_booking_applications${whereSql} ORDER BY created_at DESC, id DESC`;
+    const pageParams = [...params];
+    if (filter.page && filter.pageSize) {
+      sql += ' LIMIT ? OFFSET ?';
+      pageParams.push(filter.pageSize, (filter.page - 1) * filter.pageSize);
+    }
+    return { items: (await this.q(sql, pageParams)).map(rowToUnpaidApplication), total: num(countRow?.total) };
+  }
+
+  async countUnpaidApplicationsByStatus() {
+    const rows = await this.q('SELECT status, COUNT(*) AS n FROM unpaid_booking_applications GROUP BY status');
+    return Object.fromEntries(rows.map(r => [r.status, num(r.n)]));
+  }
+
+  async createUnpaidBooking(b: UnpaidBooking) {
+    await this.q(
+      `INSERT INTO unpaid_bookings (${UNPAID_BOOKING_COLUMNS.join(', ')}) VALUES (${UNPAID_BOOKING_COLUMNS.map(() => '?').join(', ')})`,
+      UNPAID_BOOKING_COLUMNS.map(col => (UNPAID_BOOKING_TIME_COLUMNS.has(col) ? toDbTime((b as any)[col]) : (b as any)[col] ?? null))
+    );
+  }
+
+  async getUnpaidBookingByApplication(applicationId: string) {
+    const rows = await this.q('SELECT * FROM unpaid_bookings WHERE application_id = ? LIMIT 1', [applicationId]);
+    return rows[0] ? rowToUnpaidBooking(rows[0]) : null;
+  }
+
+  async listUnpaidBookings(projectId?: string) {
+    const rows = projectId
+      ? await this.q('SELECT * FROM unpaid_bookings WHERE project_id = ? ORDER BY created_at DESC', [projectId])
+      : await this.q('SELECT * FROM unpaid_bookings ORDER BY created_at DESC');
+    return rows.map(rowToUnpaidBooking);
+  }
 }
 
 const rowToAuditLog = (r: RowDataPacket): AuditLog => ({
@@ -765,3 +870,52 @@ const rowToCpNotification = (r: RowDataPacket): CpNotification => ({
   attempts: num(r.attempts), last_error: opt(r.last_error), message: opt(r.message),
   created_at: fromDbTime(r.created_at)!, updated_at: fromDbTime(r.updated_at)!, sent_at: fromDbTime(r.sent_at)
 });
+
+// ---------- "Book Without Payment" row mappings (temporary feature) ----------
+const UNPAID_APP_COLUMNS = [
+  'id', 'application_ref', 'status', 'client_submission_id', 'project_id', 'project_name', 'selected_plan', 'units_count',
+  'token_amount', 'total_price', 'full_name', 'mobile', 'whatsapp', 'email', 'date_of_birth', 'country', 'state', 'city', 'pincode',
+  'address', 'requirement', 'notes', 'connected_employee_name', 'preferred_visit_date', 'consent_at', 'terms_version', 'ip_address', 'user_agent', 'decision_reason', 'reviewed_by',
+  'reviewed_at', 'booking_id', 'booking_number', 'decision_email_status', 'created_at', 'updated_at'
+] as const;
+const UNPAID_APP_TIME_COLUMNS = new Set(['consent_at', 'reviewed_at', 'created_at', 'updated_at']);
+const UNPAID_NUMBER_COLUMNS = new Set(['units_count', 'token_amount', 'total_price']);
+
+function unpaidApplicationToRow(a: UnpaidBookingApplication): unknown[] {
+  return UNPAID_APP_COLUMNS.map(col => {
+    const v = (a as any)[col];
+    if (UNPAID_APP_TIME_COLUMNS.has(col)) return toDbTime(v);
+    return v === undefined || v === '' ? null : v;
+  });
+}
+
+function rowToUnpaidApplication(row: RowDataPacket): UnpaidBookingApplication {
+  const a: any = {};
+  for (const col of UNPAID_APP_COLUMNS) {
+    const v = row[col];
+    if (v === null || v === undefined) continue;
+    if (UNPAID_APP_TIME_COLUMNS.has(col)) a[col] = fromDbTime(v);
+    else if (UNPAID_NUMBER_COLUMNS.has(col)) a[col] = num(v);
+    else a[col] = String(v);
+  }
+  return a as UnpaidBookingApplication;
+}
+
+const UNPAID_BOOKING_COLUMNS = [
+  'id', 'booking_number', 'application_id', 'application_ref', 'project_id', 'project_name', 'selected_plan', 'units_count',
+  'token_amount', 'total_price', 'full_name', 'mobile', 'email', 'payment_status', 'booking_type', 'booking_status',
+  'approved_by', 'approved_at', 'created_at', 'updated_at'
+] as const;
+const UNPAID_BOOKING_TIME_COLUMNS = new Set(['approved_at', 'created_at', 'updated_at']);
+
+function rowToUnpaidBooking(row: RowDataPacket): UnpaidBooking {
+  const b: any = {};
+  for (const col of UNPAID_BOOKING_COLUMNS) {
+    const v = row[col];
+    if (v === null || v === undefined) continue;
+    if (UNPAID_BOOKING_TIME_COLUMNS.has(col)) b[col] = fromDbTime(v);
+    else if (UNPAID_NUMBER_COLUMNS.has(col)) b[col] = num(v);
+    else b[col] = String(v);
+  }
+  return b as UnpaidBooking;
+}

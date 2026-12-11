@@ -52,6 +52,16 @@ export class PaymentService {
     return process.env.ALLOW_SIMULATED_PAYMENTS === 'true' && process.env.NODE_ENV !== 'production';
   }
 
+  /**
+   * Razorpay webhooks are accepted only with a real webhook secret. Empty, the built-in default, or the public
+   * placeholder from .env.example ("your_...") counts as NOT configured: anyone could sign with those values.
+   * (The portal takes payments by UPI QR + UTR with manual admin verification; this does not affect that flow.)
+   */
+  private get webhookSecretConfigured(): boolean {
+    const s = this.webhookSecret.trim();
+    return Boolean(s) && s !== 'rzp_webhook_secret_default' && !s.toLowerCase().includes('your_');
+  }
+
   public getPublicConfig() {
     return {
       keyId: this.keyId || 'rzp_test_placeholder',
@@ -259,6 +269,13 @@ export class PaymentService {
     signature: string,
     trustedAdminSimulation: boolean = false
   ): Promise<{ status: number; message: string; eventId?: string }> {
+    // Webhooks disabled (no real secret): refuse before parsing or storing anything. Only the admin simulator or explicit
+    // local test mode (both impossible in production) may continue, exactly as before.
+    if (!this.webhookSecretConfigured && !trustedAdminSimulation && !this.allowSimulatedPayments) {
+      console.warn('[Webhook Security] Rejected webhook: Razorpay webhooks are not configured (no real RAZORPAY_WEBHOOK_SECRET)');
+      return { status: 401, message: 'Invalid webhook signature' };
+    }
+
     const payloadStr = typeof rawBody === 'string' ? rawBody : rawBody.toString('utf-8');
     let parsed: any;
     try {
@@ -279,13 +296,15 @@ export class PaymentService {
 
     // Verify Webhook Signature
     let signatureVerified = false;
-    if (this.webhookSecret && this.webhookSecret !== 'rzp_webhook_secret_default') {
+    if (this.webhookSecretConfigured) {
       const expectedSignature = crypto
         .createHmac('sha256', this.webhookSecret)
         .update(payloadStr)
         .digest('hex');
 
-      signatureVerified = (expectedSignature === signature);
+      // Constant-time comparison
+      signatureVerified = /^[a-f0-9]{64}$/.test(signature) &&
+        crypto.timingSafeEqual(Buffer.from(expectedSignature, 'hex'), Buffer.from(signature, 'hex'));
     } else {
       // No real webhook secret: only an authenticated admin simulation or explicit local test mode is accepted
       signatureVerified = Boolean(signature) && (trustedAdminSimulation || this.allowSimulatedPayments);

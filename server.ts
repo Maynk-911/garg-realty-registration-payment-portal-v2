@@ -15,6 +15,7 @@ import { toCsv } from './src/server/csv.js';
 import { registerCpRoutes } from './src/server/cpRoutes.js';
 import { registerCpTrackRoutes } from './src/server/cpTrack.js';
 import { cpAwareBodyParser } from './src/server/cpGuard.js';
+import { registerUnpaidBookingRoutes } from './src/server/unpaidBookingRoutes.js';
 
 const app = express();
 // Express 4 does not catch errors thrown by async handlers: forward them to the error handler instead of
@@ -1592,6 +1593,12 @@ app.get('/api/admin/google-sheets/preview-row/:id', authenticateAdmin, async (re
 registerCpRoutes(app, { authenticateAdmin, sendFailure });
 // Public "Track CP Application": status and approval certificate by application reference (src/server/cpTrack.ts)
 registerCpTrackRoutes(app);
+
+// -------------------------------------------------------------
+// "BOOK WITHOUT PAYMENT" — temporary, separate workflow (src/server/unpaidBookingRoutes.ts).
+// Own tables only; switch off with UNPAID_BOOKINGS_ENABLED="false". Remove this line to detach it completely.
+// -------------------------------------------------------------
+registerUnpaidBookingRoutes(app, { authenticateAdmin, sendFailure });
 
 // -------------------------------------------------------------
 // VITE MIDDLEWARE (DEV) & STATIC (PROD)
