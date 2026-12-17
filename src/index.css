@@ -56,6 +56,41 @@
   display: none;
 }
 
+/* Site Visit Entry Pass (Track Entry Pass page): same approach as the certificate, under its own names.
+   While body.printing-entry-pass is set (see useEntryPassPrint), only the pass print copy is printed, on one A4 page. */
+@media print {
+  body.printing-entry-pass > *:not(.entry-pass-print-root) {
+    display: none !important;
+  }
+  body.printing-entry-pass {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.printing-entry-pass > .entry-pass-print-root {
+    display: block !important;
+    box-sizing: border-box;
+    width: 210mm;
+    height: 296mm;
+    padding: 10mm;
+    overflow: hidden;
+    break-inside: avoid;
+    break-after: avoid;
+  }
+  body.printing-entry-pass > .entry-pass-print-root > .entry-pass {
+    box-sizing: border-box;
+    height: 100%;
+  }
+}
+/* Colours and section bars print even when "Background graphics" is off */
+.entry-pass {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+/* The pass print copy is never shown on screen */
+.entry-pass-print-root {
+  display: none;
+}
+
 /* Official Google Sign-In Button Styles */
 .gsi-material-button {
   -moz-user-select: none;

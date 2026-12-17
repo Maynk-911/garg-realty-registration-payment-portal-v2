@@ -205,6 +205,48 @@ async function main() {
   const reapply = await call('POST', '/api/unpaid-applications', applicant(3, { selectedPlan: 'Full Own', clientSubmissionId: `re-${run}-3abcdef` }));
   check('9f. After a rejection the customer may apply again', reapply.status === 201, reapply.status);
 
+  // ---------- Site Visit Entry Pass: tracking details and the downloadable pass ----------
+  const passCall = (reference: string, mobile: string) => call('POST', '/api/unpaid-applications/pass', { reference, mobile });
+  const trackRej = await call('POST', '/api/unpaid-applications/track', { reference: ref3, mobile: mobileOf(3) });
+  check('P1. Rejected request: tracking shows the rejection reason and the preferred visit date',
+    trackRej.data.application?.rejection_reason === 'Documents could not be verified' && trackRej.data.application.preferred_visit_date === VISIT_DATE, trackRej.data);
+  const trackOk = await call('POST', '/api/unpaid-applications/track', { reference: ref1, mobile: mobileOf(1) });
+  check('P2. Approved request: tracking shows the visit date; the internal approval note is never shown',
+    trackOk.data.application?.preferred_visit_date === VISIT_DATE && trackOk.data.application.rejection_reason === undefined && !JSON.stringify(trackOk.data).includes('Approved in test'), trackOk.data);
+  const trackPendingPass = await call('POST', '/api/unpaid-applications/track', { reference: reapply.data.application.reference, mobile: mobileOf(3) });
+  check('P3. Pending request: tracking shows the preferred visit date, no reason', trackPendingPass.data.application?.preferred_visit_date === VISIT_DATE && trackPendingPass.data.application.rejection_reason === undefined, trackPendingPass.data);
+
+  const passPending = await passCall(reapply.data.application.reference, mobileOf(3));
+  check('P4. No entry pass while the request is pending (409)', passPending.status === 409 && !passPending.data.pass, passPending.data);
+  const passRejected = await passCall(ref3, mobileOf(3));
+  check('P5. No entry pass for a rejected request (409)', passRejected.status === 409 && !passRejected.data.pass, passRejected.data);
+  const passWrongMobile = await passCall(ref1, mobileOf(98));
+  const passUnknownRef = await passCall('UBA-GRG-20260101-9999-ABCD', mobileOf(1));
+  check('P6. Wrong mobile and unknown reference both get the same 404 (no pass, existence not revealed)',
+    passWrongMobile.status === 404 && passUnknownRef.status === 404 && passWrongMobile.data.error === passUnknownRef.data.error && !passWrongMobile.data.pass, [passWrongMobile.data, passUnknownRef.data]);
+  const passBad = await passCall('GRG-PNG-1', mobileOf(1));
+  const passNoMobile = await passCall(ref1, '');
+  check('P7. Malformed reference or missing mobile is rejected (400)', passBad.status === 400 && passNoMobile.status === 400);
+  const passGet = await fetch(`${BASE_URL}/api/unpaid-applications/pass?reference=${ref1}&mobile=${mobileOf(1)}`);
+  check('P8. The pass cannot be fetched with a GET / URL parameters (POST only)', !(passGet.headers.get('content-type') || '').includes('application/json'));
+
+  const passOk = await passCall(ref1, `+91 ${mobileOf(1)}`);
+  const p = passOk.data.pass;
+  check('P9. Approved request: the pass is issued after verifying reference + mobile (200)', passOk.status === 200 && Boolean(p), passOk.data);
+  check('P10. The pass carries name, pass number (= Booking ID), project, location, interest, visit date, employee and approval date',
+    p?.full_name === 'Unpaid Test 1' && p.pass_number === booking1.booking_number && p.application_ref === ref1 && /Pangot/.test(p.project_name) &&
+    Boolean(p.project_location) && p.interested_in === 'Co-Own' && p.units_count === 2 && p.preferred_visit_date === VISIT_DATE &&
+    p.connected_employee_name === 'Test Employee' && p.approved_at === booking1.approved_at, p);
+  check('P11. The pass masks the mobile number and contains no e-mail, address, amounts or admin notes',
+    p?.mobile_masked?.endsWith(mobileOf(1).slice(-4)) && !JSON.stringify(p).includes(mobileOf(1)) &&
+    !['email', 'address', 'token_amount', 'total_price', 'decision_reason', 'reviewed_by', 'ip_address'].some(k => k in p) &&
+    !JSON.stringify(p).includes('example.com') && !JSON.stringify(p).includes('Approved in test'), p);
+  const passAgain = (await passCall(ref1, mobileOf(1))).data.pass;
+  const passOther = (await passCall(sub2.data.application.reference, mobileOf(2))).data.pass;
+  check('P12. Verification code: 16 characters, stable for the same pass, different for another pass',
+    /^[0-9A-F]{16}$/.test(p?.verification_code || '') && passAgain?.verification_code === p.verification_code && passOther?.verification_code && passOther.verification_code !== p.verification_code,
+    [p?.verification_code, passAgain?.verification_code, passOther?.verification_code]);
+
   // ---------- separation from the paid booking system ----------
   const overviewAfter = (await call('GET', '/api/admin/overview', undefined, auth)).data.metrics;
   const regsAfter = (await call('GET', '/api/admin/registrations?limit=1', undefined, auth)).data.pagination.total;
@@ -262,6 +304,7 @@ async function main() {
 
   // ---------- audit + export ----------
   const audit = (await call('GET', '/api/admin/audit-logs', undefined, auth)).data.auditLogs.map((a: any) => a.action);
+  check('13p. Every issued entry pass is recorded in the audit trail', audit.includes('UNPAID_ENTRY_PASS_ISSUED'), audit.slice(0, 20));
   check('13. Submissions, approvals and rejections are in the audit trail',
     ['UNPAID_APPLICATION_SUBMITTED', 'UNPAID_APPLICATION_APPROVED', 'UNPAID_APPLICATION_REJECTED'].every(x => audit.includes(x)), audit.slice(0, 20));
   const csvAll = await fetch(`${BASE_URL}/api/admin/unpaid-applications/export-csv?status=APPROVED`, { headers: auth });

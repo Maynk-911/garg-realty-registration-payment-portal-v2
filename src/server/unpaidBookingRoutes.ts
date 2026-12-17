@@ -220,7 +220,10 @@ function publicTrackView(a: UnpaidBookingApplication, booking: UnpaidBooking | n
     ...publicConfirmation(a),
     full_name: a.full_name,
     token_amount: a.token_amount,
+    preferred_visit_date: a.preferred_visit_date || null,
     decided_at: a.status === 'PENDING_APPROVAL' ? undefined : a.reviewed_at,
+    // The admin writes the rejection reason for the visitor (the reject dialog says so); an approval note stays internal
+    rejection_reason: a.status === 'REJECTED' ? a.decision_reason || null : undefined,
     booking: a.status === 'APPROVED' && booking ? {
       booking_number: booking.booking_number,
       booking_status: booking.booking_status,
@@ -229,6 +232,33 @@ function publicTrackView(a: UnpaidBookingApplication, booking: UnpaidBooking | n
       booking_type_label: UNPAID_BOOKING_TYPE_LABEL,
       approved_at: booking.approved_at
     } : null
+  };
+}
+
+/** "+917992413537" -> "+91 ••••••3537" (enough for staff to match the visitor, not enough to reveal the number) */
+const maskMobile = (m: string) => `${m.slice(0, 3)} ••••••${m.slice(-4)}`;
+
+/**
+ * Site Visit Entry Pass facts, issued only for an APPROVED application with its booking record. Only what a pass needs:
+ * never e-mail, address, IP, admin notes or amounts. The verification code is an HMAC over the pass facts (like booking
+ * receipts and CP certificates), so an edited copy can be detected by the team.
+ */
+function buildEntryPass(a: UnpaidBookingApplication, b: UnpaidBooking, project: Project | null) {
+  const facts = [b.booking_number, a.application_ref, a.full_name, a.preferred_visit_date || '', b.approved_at].join('|');
+  return {
+    pass_number: b.booking_number,
+    application_ref: a.application_ref,
+    full_name: a.full_name,
+    mobile_masked: maskMobile(a.mobile),
+    project_name: project?.display_name || project?.name || a.project_name,
+    project_location: project?.location || null,
+    interested_in: a.selected_plan,
+    units_count: a.units_count,
+    preferred_visit_date: a.preferred_visit_date || null,
+    connected_employee_name: a.connected_employee_name || null,
+    approved_at: b.approved_at,
+    issued_at: new Date().toISOString(),
+    verification_code: crypto.createHmac('sha256', `entry-pass:${process.env.ADMIN_JWT_SECRET || ''}`).update(facts).digest('hex').slice(0, 16).toUpperCase()
   };
 }
 
@@ -334,6 +364,7 @@ interface AdminDeps {
 export function registerUnpaidBookingRoutes(app: Express, { authenticateAdmin, sendFailure }: AdminDeps) {
   const submitLimit = rateLimit(envNumber('UNPAID_APPLICATIONS_PER_HOUR', 10), 60 * 60 * 1000, 'Too many applications from this connection. Please try again in an hour.');
   const trackLimit = rateLimit(envNumber('UNPAID_TRACK_LOOKUPS_PER_15MIN', 30), 15 * 60 * 1000, 'Too many lookups. Please try again in 15 minutes.');
+  const passLimit = rateLimit(envNumber('UNPAID_PASS_REQUESTS_PER_15MIN', 20), 15 * 60 * 1000, 'Too many entry pass requests. Please try again in 15 minutes.');
   const NOT_AVAILABLE = 'Site visit entry passes are not available at the moment. Please contact us to arrange a visit.';
 
   // ---------------- PUBLIC ----------------
@@ -444,6 +475,33 @@ export function registerUnpaidBookingRoutes(app: Express, { authenticateAdmin, s
     }
     const booking = a.status === 'APPROVED' ? await db.getUnpaidBookingByApplication(a.id) : null;
     res.json({ application: publicTrackView(a, booking) });
+  });
+
+  // Site Visit Entry Pass (Print -> Save as PDF on the tracking page). Issued only when the reference AND the registered
+  // mobile number match, and only for an APPROVED application whose booking record exists. POST, so the mobile number
+  // never appears in a URL or server log. Own rate limit; every issue is recorded in the audit trail.
+  app.post('/api/unpaid-applications/pass', passLimit, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const reference = line(req.body?.reference, 40).toUpperCase();
+    const mobile = normalizeUnpaidMobile(req.body?.mobile);
+    if (!UNPAID_REFERENCE_REGEX.test(reference)) {
+      return res.status(400).json({ error: `Enter your full application reference, e.g. ${UNPAID_REFERENCE_EXAMPLE}.` });
+    }
+    if (!mobile) return res.status(400).json({ error: 'Enter the 10-digit mobile number used in the application.' });
+    const a = await db.getUnpaidApplicationByRef(reference);
+    // Same answer for "no such reference" and "wrong mobile": the response never confirms that a reference exists
+    if (!a || a.mobile !== mobile) {
+      return res.status(404).json({ error: 'No application was found with this reference and mobile number. Please check both and try again.' });
+    }
+    const booking = a.status === 'APPROVED' ? await db.getUnpaidBookingByApplication(a.id) : null;
+    if (!booking || booking.application_id !== a.id) {
+      return res.status(409).json({ error: 'The entry pass is available only after your request has been approved.', status: a.status });
+    }
+    await db.logAudit({
+      admin_id: 'public', action: 'UNPAID_ENTRY_PASS_ISSUED', entity_type: 'UNPAID_APPLICATION', entity_id: a.id,
+      new_value: { application_ref: a.application_ref, pass_number: booking.booking_number }, ip_address: clientIp(req)
+    });
+    res.json({ pass: buildEntryPass(a, booking, await db.getProject(a.project_id)) });
   });
 
   // ---------------- ADMIN ----------------
