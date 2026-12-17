@@ -88,10 +88,8 @@ export const UnpaidBookingApplicationPage: React.FC<Props> = ({ onNavigateHome }
     if (!normalizeUnpaidMobile(form.mobile)) e.mobile = 'Enter a valid 10-digit Indian mobile number';
     if (form.whatsapp.trim() && !normalizeUnpaidMobile(form.whatsapp)) e.whatsapp = 'Enter a valid 10-digit WhatsApp number, or leave it empty';
     if (!isValidUnpaidEmail(form.email.trim())) e.email = 'Please enter a valid email address';
-    if (form.state.trim().length < 2) e.state = 'Please enter your state';
-    if (form.city.trim().length < 2) e.city = 'Please enter your city';
-    if (!UNPAID_PINCODE_REGEX.test(form.pincode.trim())) e.pincode = 'Please enter a valid 6-digit PIN code';
-    if (form.address.trim().length < 5) e.address = 'Please enter your complete address';
+    // Address fields are optional (any of them may be left blank); a PIN code, if entered, must be 6 digits
+    if (form.pincode.trim() && !UNPAID_PINCODE_REGEX.test(form.pincode.trim())) e.pincode = 'Please enter a valid 6-digit PIN code, or leave it empty';
     if (!form.projectId) e.projectId = 'Please choose a project';
     if (!(UNPAID_OWNERSHIP_OPTIONS as readonly string[]).includes(form.selectedPlan)) e.selectedPlan = 'Please choose Co-Own or Full Own';
     if (form.numberOfUnits < 1 || form.numberOfUnits > maxUnits) e.numberOfUnits = `Choose between 1 and ${maxUnits} units`;
@@ -270,23 +268,23 @@ export const UnpaidBookingApplicationPage: React.FC<Props> = ({ onNavigateHome }
             <section className="space-y-4">
               <SectionTitle icon={<MapPin className="w-4 h-4" />}>2 — ADDRESS</SectionTitle>
               <div>
-                <Label>Full Address</Label>
+                <Label optional>Full Address</Label>
                 <textarea value={form.address} onChange={e => set({ address: e.target.value })} rows={2} maxLength={500} placeholder="House / flat, street, area" className={inputCls(errors.address)} />
                 <FieldError text={errors.address} />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <Label>City</Label>
+                  <Label optional>City</Label>
                   <input type="text" value={form.city} onChange={e => set({ city: e.target.value })} autoComplete="address-level2" className={inputCls(errors.city)} />
                   <FieldError text={errors.city} />
                 </div>
                 <div>
-                  <Label>State</Label>
+                  <Label optional>State</Label>
                   <input type="text" value={form.state} onChange={e => set({ state: e.target.value })} autoComplete="address-level1" className={inputCls(errors.state)} />
                   <FieldError text={errors.state} />
                 </div>
                 <div>
-                  <Label>PIN Code</Label>
+                  <Label optional>PIN Code</Label>
                   <input type="text" inputMode="numeric" value={form.pincode} onChange={e => set({ pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })} placeholder="263001" autoComplete="postal-code" className={`${inputCls(errors.pincode)} font-mono`} />
                   <FieldError text={errors.pincode} />
                 </div>

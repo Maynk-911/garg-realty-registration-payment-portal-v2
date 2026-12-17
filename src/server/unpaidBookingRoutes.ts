@@ -148,14 +148,12 @@ function validateApplication(body: any): { value?: ValidApplication; errors: Rec
     }
   }
 
+  // Address is optional: any field may be left blank (stored empty, never a placeholder). A PIN code, if given, must be 6 digits.
   const state = line(b.state, 80);
-  if (state.length < 2) errors.state = 'Please enter your state';
   const city = line(b.city, 80);
-  if (city.length < 2) errors.city = 'Please enter your city';
   const pincode = line(b.pincode, 12);
-  if (!UNPAID_PINCODE_REGEX.test(pincode)) errors.pincode = 'Please enter a valid 6-digit PIN code';
+  if (pincode && !UNPAID_PINCODE_REGEX.test(pincode)) errors.pincode = 'Please enter a valid 6-digit PIN code, or leave it empty';
   const address = block(b.address, 500);
-  if (address.length < 5) errors.address = 'Please enter your complete address';
 
   const projectId = line(b.projectId, 64);
   if (!(PUBLIC_PROJECT_IDS as readonly string[]).includes(projectId)) errors.projectId = 'Please choose a project';
@@ -193,7 +191,8 @@ function validateApplication(body: any): { value?: ValidApplication; errors: Rec
       fields: {
         client_submission_id: clientSubmissionId || undefined,
         project_id: projectId, units_count: units, full_name: fullName, mobile: mobile!, whatsapp, email,
-        date_of_birth: dateOfBirth || undefined, country: 'India', state, city, pincode, address,
+        date_of_birth: dateOfBirth || undefined, country: 'India',
+        state: state || undefined, city: city || undefined, pincode: pincode || undefined, address: address || undefined,
         requirement: requirement || undefined, notes: notes || undefined,
         connected_employee_name: connectedEmployeeName, preferred_visit_date: preferredVisitDate, terms_version: UNPAID_TERMS_VERSION
       }

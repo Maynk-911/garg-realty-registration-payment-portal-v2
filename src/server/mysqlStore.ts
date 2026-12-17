@@ -20,7 +20,9 @@ const MIGRATIONS = [
   // "Book Without Payment" (temporary feature): new tables only
   { version: 3, file: 'migrations/003_unpaid_booking_applications.sql' },
   // Entry pass form: connected employee name + preferred visit date (two NULLable columns on the feature's own table)
-  { version: 4, file: 'migrations/004_unpaid_application_visit_fields.sql' }
+  { version: 4, file: 'migrations/004_unpaid_application_visit_fields.sql' },
+  // Entry pass form: address fields optional (four columns of the feature's own table allow NULL)
+  { version: 5, file: 'migrations/005_unpaid_application_optional_address.sql' }
 ] as const;
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 

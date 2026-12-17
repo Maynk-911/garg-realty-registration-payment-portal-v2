@@ -365,10 +365,11 @@ export interface UnpaidBookingApplication {
   email: string;
   date_of_birth?: string;
   country: string;
-  state: string;
-  city: string;
-  pincode: string;
-  address: string;
+  /** Address fields are optional on the entry pass form (absent when left blank) */
+  state?: string;
+  city?: string;
+  pincode?: string;
+  address?: string;
   requirement?: string;
   notes?: string;
   /** Garg Realty employee the customer spoke with (required on the entry pass form; absent on older applications) */

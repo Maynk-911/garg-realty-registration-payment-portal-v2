@@ -93,7 +93,8 @@ async function main() {
 
   // ---------- validation ----------
   const empty = await call('POST', '/api/unpaid-applications', {});
-  check('2. Empty form is rejected with field errors (400)', empty.status === 400 && ['fullName', 'mobile', 'email', 'address', 'pincode', 'consent'].every(k => empty.data.fields?.[k]), empty.data);
+  check('2. Empty form is rejected with field errors (400); address fields are not required', empty.status === 400 && ['fullName', 'mobile', 'email', 'consent'].every(k => empty.data.fields?.[k]) &&
+    !['address', 'city', 'state', 'pincode'].some(k => empty.data.fields?.[k]), empty.data);
   const badMobile = await call('POST', '/api/unpaid-applications', applicant(1, { mobile: '12345' }));
   const badEmail = await call('POST', '/api/unpaid-applications', applicant(1, { email: 'not-an-email' }));
   const noConsent = await call('POST', '/api/unpaid-applications', applicant(1, { consent: false }));
@@ -117,6 +118,31 @@ async function main() {
     [noDate, pastDate, badDate].every(r => r.status === 400 && Boolean(r.data.fields?.preferredVisitDate)), [noDate.data, pastDate.data, badDate.data]);
   const today = await call('POST', '/api/unpaid-applications', applicant(8, { preferredVisitDate: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }) }));
   check('2k. Today (India date) is accepted as the visit date', today.status === 201, today.data);
+
+  // Address section is optional: blank, partial or complete are all accepted; nothing is invented for blank fields
+  const detailOf = async (reference: string) => {
+    const row = (await call('GET', `/api/admin/unpaid-applications?search=${encodeURIComponent(reference)}`, undefined, auth)).data.applications[0];
+    return (await call('GET', `/api/admin/unpaid-applications/${row.id}`, undefined, auth)).data.application;
+  };
+  const noAddr = await call('POST', '/api/unpaid-applications', applicant(10, { address: '', city: '', state: '', pincode: '' }));
+  const noAddrDetail = noAddr.status === 201 ? await detailOf(noAddr.data.application.reference) : null;
+  check('A1. All four address fields left blank: the application is accepted and saved with no address values (no placeholders)',
+    noAddr.status === 201 && noAddrDetail && ['address', 'city', 'state', 'pincode'].every(k => noAddrDetail[k] === undefined || noAddrDetail[k] === null), [noAddr.data, noAddrDetail]);
+  const { address: _a, city: _c, state: _s, pincode: _p, ...withoutAddressKeys } = applicant(11);
+  const omitted = await call('POST', '/api/unpaid-applications', withoutAddressKeys);
+  check('A2. Address fields omitted entirely are also accepted', omitted.status === 201, omitted.data);
+  const partial = await call('POST', '/api/unpaid-applications', applicant(12, { address: '', city: 'Nainital', state: '', pincode: '' }));
+  const partialDetail = partial.status === 201 ? await detailOf(partial.data.application.reference) : null;
+  check('A3. Only some address fields filled: accepted, and only those are stored',
+    partial.status === 201 && partialDetail?.city === 'Nainital' && !partialDetail.address && !partialDetail.state && !partialDetail.pincode, [partial.data, partialDetail]);
+  const badPin = await call('POST', '/api/unpaid-applications', applicant(13, { pincode: '2630' }));
+  check('A4. A PIN code that is entered must still be 6 digits (400)', badPin.status === 400 && Boolean(badPin.data.fields?.pincode), badPin.data);
+  const fullAddr = await call('POST', '/api/unpaid-applications', applicant(13));
+  const fullDetail = fullAddr.status === 201 ? await detailOf(fullAddr.data.application.reference) : null;
+  check('A5. A complete address is still stored as entered',
+    fullDetail?.address === 'Test Address, Mall Road' && fullDetail.city === 'Nainital' && fullDetail.state === 'Uttarakhand' && fullDetail.pincode === '263001', fullDetail);
+  const csvBlank = await fetch(`${BASE_URL}/api/admin/unpaid-applications/export-csv?search=${encodeURIComponent(noAddr.data.application.reference)}`, { headers: auth });
+  check('A6. CSV export works for an application without an address', csvBlank.status === 200 && (await csvBlank.text()).includes(noAddr.data.application.reference));
   check('2f. Unknown project rejected', badProject.status === 400 && Boolean(badProject.data.fields?.projectId));
   check('2g. Project closed for bookings is refused (409)', closed.status === 409, closed.status);
 
