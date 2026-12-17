@@ -261,6 +261,14 @@ function buildEntryPass(a: UnpaidBookingApplication, b: UnpaidBooking, project: 
   };
 }
 
+/** The booking behind an issuable entry pass: only for an APPROVED application whose own booking record exists, else null.
+ *  The single rule used by both the customer pass route and the admin pass route. */
+async function approvedPassBooking(a: UnpaidBookingApplication): Promise<UnpaidBooking | null> {
+  if (a.status !== 'APPROVED') return null;
+  const booking = await db.getUnpaidBookingByApplication(a.id);
+  return booking && booking.application_id === a.id ? booking : null;
+}
+
 const adminRow = (a: UnpaidBookingApplication) => ({
   id: a.id, application_ref: a.application_ref, status: a.status, status_label: statusLabel(a.status),
   full_name: a.full_name, mobile: a.mobile, email: a.email, city: a.city, state: a.state,
@@ -492,8 +500,8 @@ export function registerUnpaidBookingRoutes(app: Express, { authenticateAdmin, s
     if (!a || a.mobile !== mobile) {
       return res.status(404).json({ error: 'No application was found with this reference and mobile number. Please check both and try again.' });
     }
-    const booking = a.status === 'APPROVED' ? await db.getUnpaidBookingByApplication(a.id) : null;
-    if (!booking || booking.application_id !== a.id) {
+    const booking = await approvedPassBooking(a);
+    if (!booking) {
       return res.status(409).json({ error: 'The entry pass is available only after your request has been approved.', status: a.status });
     }
     await db.logAudit({
@@ -561,6 +569,24 @@ export function registerUnpaidBookingRoutes(app: Express, { authenticateAdmin, s
     const booking = await db.getUnpaidBookingByApplication(a.id);
     return { application: { ...a, status_label: statusLabel(a.status) }, booking, emailConfigured: emailConfigured() };
   };
+
+  // Entry pass for a signed-in admin (application detail view). Same eligibility and the same buildEntryPass() as the
+  // customer route; the admin sign-in replaces the customer's reference + mobile check. Every issue is audited.
+  app.get('/api/admin/unpaid-applications/:id/pass', authenticateAdmin, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const a = await db.getUnpaidApplication(req.params.id);
+    if (!a) return res.status(404).json({ error: 'Application not found' });
+    const booking = await approvedPassBooking(a);
+    if (!booking) {
+      return res.status(409).json({ error: 'An entry pass exists only for approved applications.', status: a.status });
+    }
+    const admin = adminOf(req);
+    await db.logAudit({
+      admin_id: admin.id, action: 'UNPAID_ENTRY_PASS_ISSUED_BY_ADMIN', entity_type: 'UNPAID_APPLICATION', entity_id: a.id,
+      new_value: { application_ref: a.application_ref, pass_number: booking.booking_number, admin_email: admin.email }, ip_address: clientIp(req)
+    });
+    res.json({ pass: buildEntryPass(a, booking, await db.getProject(a.project_id)) });
+  });
 
   app.get('/api/admin/unpaid-applications/:id', authenticateAdmin, async (req: Request, res: Response) => {
     const d = await detail(req.params.id);

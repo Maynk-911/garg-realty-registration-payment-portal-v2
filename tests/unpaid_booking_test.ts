@@ -273,6 +273,27 @@ async function main() {
     /^[0-9A-F]{16}$/.test(p?.verification_code || '') && passAgain?.verification_code === p.verification_code && passOther?.verification_code && passOther.verification_code !== p.verification_code,
     [p?.verification_code, passAgain?.verification_code, passOther?.verification_code]);
 
+  // ---------- Admin: View / Download Pass (application detail view) ----------
+  const adminPass = (id: string, headers: Record<string, string> = auth) => call('GET', `/api/admin/unpaid-applications/${id}/pass`, undefined, headers);
+  const noAuth = await adminPass(id1, {});
+  const badToken = await adminPass(id1, { Authorization: 'Bearer forged.0000000000000000000000000000000000000000000000000000000000000000' });
+  check('AP1. Admin pass requires an admin sign-in (no token / forged token -> 401, no pass)',
+    noAuth.status === 401 && badToken.status === 401 && !noAuth.data?.pass && !badToken.data?.pass, [noAuth.status, badToken.status]);
+  check('AP2. Unknown application -> 404', (await adminPass('uba_doesnotexist000000000000')).status === 404);
+  const pendingId = (await call('GET', `/api/admin/unpaid-applications?search=${encodeURIComponent(reapply.data.application.reference)}`, undefined, auth)).data.applications[0].id;
+  const apPending = await adminPass(pendingId);
+  const apRejected = await adminPass(id3);
+  check('AP3. No pass for pending or rejected applications, even for an admin (409)',
+    apPending.status === 409 && apRejected.status === 409 && !apPending.data.pass && !apRejected.data.pass, [apPending.data, apRejected.data]);
+  const apOk = await adminPass(id1);
+  const ap = apOk.data?.pass;
+  const { issued_at: _i1, ...customerFacts } = p || {};
+  const { issued_at: _i2, ...adminFacts } = ap || {};
+  check('AP4. Approved application: the admin gets the same pass as the customer (same facts, pass number and verification code)',
+    apOk.status === 200 && JSON.stringify(adminFacts) === JSON.stringify(customerFacts) && ap.verification_code === p.verification_code && ap.pass_number === booking1.booking_number,
+    [adminFacts, customerFacts]);
+  check('AP5. The admin pass response is not cached', (await fetch(`${BASE_URL}/api/admin/unpaid-applications/${id1}/pass`, { headers: auth })).headers.get('cache-control') === 'no-store');
+
   // ---------- separation from the paid booking system ----------
   const overviewAfter = (await call('GET', '/api/admin/overview', undefined, auth)).data.metrics;
   const regsAfter = (await call('GET', '/api/admin/registrations?limit=1', undefined, auth)).data.pagination.total;
@@ -331,6 +352,9 @@ async function main() {
   // ---------- audit + export ----------
   const audit = (await call('GET', '/api/admin/audit-logs', undefined, auth)).data.auditLogs.map((a: any) => a.action);
   check('13p. Every issued entry pass is recorded in the audit trail', audit.includes('UNPAID_ENTRY_PASS_ISSUED'), audit.slice(0, 20));
+  const adminPassAudit = (await call('GET', '/api/admin/audit-logs', undefined, auth)).data.auditLogs.find((l: any) => l.action === 'UNPAID_ENTRY_PASS_ISSUED_BY_ADMIN');
+  check('13q. Admin pass downloads are audited with the admin and the pass number',
+    adminPassAudit?.new_value?.pass_number === booking1.booking_number && Boolean(adminPassAudit.new_value.admin_email) && Boolean(adminPassAudit.admin_id), adminPassAudit);
   check('13. Submissions, approvals and rejections are in the audit trail',
     ['UNPAID_APPLICATION_SUBMITTED', 'UNPAID_APPLICATION_APPROVED', 'UNPAID_APPLICATION_REJECTED'].every(x => audit.includes(x)), audit.slice(0, 20));
   const csvAll = await fetch(`${BASE_URL}/api/admin/unpaid-applications/export-csv?status=APPROVED`, { headers: auth });

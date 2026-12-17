@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, BadgeCheck, CheckCircle2, ClipboardCheck, Download, Info, RefreshCw, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BadgeCheck, CheckCircle2, ClipboardCheck, Download, Info, Printer, RefreshCw, Search, X } from 'lucide-react';
+// The same branded pass and pass-only printing as the customer's Track Entry Pass page (no separate admin format)
+import { EntryPass, EntryPassDocument, EntryPassPrintCopy, useEntryPassPrint } from './SiteVisitEntryPass.js';
 import { UNPAID_APPLICATION_STATUSES, UNPAID_STATUS_LABELS, UNPAID_BOOKING_TYPE_LABEL, UnpaidApplicationStatus } from '../unpaidBookingOptions.js';
 
 // Admin → "Site Visit Pass Applications" (customer-facing name of the temporary "Book Without Payment" feature).
@@ -62,6 +64,11 @@ export const AdminUnpaidApplicationsPanel: React.FC<Props> = ({ token, onUnautho
   const [dialog, setDialog] = useState<'approve' | 'reject' | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // Entry pass of the open (approved) application
+  const [pass, setPass] = useState<EntryPass | null>(null);
+  const [passLoading, setPassLoading] = useState(false);
+  const { startPrint: startPassPrint, endPrint: endPassPrint } = useEntryPassPrint();
+  const closePass = () => { endPassPrint(); setPass(null); };
 
   const api = async (url: string, init?: RequestInit) => {
     const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(init?.headers || {}) } });
@@ -92,11 +99,28 @@ export const AdminUnpaidApplicationsPanel: React.FC<Props> = ({ token, onUnautho
   };
   const refresh = () => { loadSummary(); loadList(pagination.page); };
 
+  // Approved applications only (the server checks again): same pass as the customer gets, issue recorded in the audit trail
+  const openPass = async () => {
+    if (!detail || passLoading) return;
+    setPassLoading(true);
+    setMessage(null);
+    try {
+      const data = await api(`/api/admin/unpaid-applications/${detail.application.id}/pass`);
+      setPass(data.pass);
+      setTimeout(() => document.getElementById('admin-entry-pass-view')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    } catch (e: any) {
+      setMessage({ ok: false, text: e.message });
+    } finally {
+      setPassLoading(false);
+    }
+  };
+
   useEffect(() => { loadSummary(); }, []);
   useEffect(() => { loadList(1); }, [filters]);
 
   const openDetail = async (id: string) => {
     setMessage(null);
+    closePass();
     try {
       setDetail(await api(`/api/admin/unpaid-applications/${id}`));
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -109,6 +133,7 @@ export const AdminUnpaidApplicationsPanel: React.FC<Props> = ({ token, onUnautho
     if (!dialog || !detail || busy) return;
     setBusy(true);
     setMessage(null);
+    closePass();
     try {
       const body = dialog === 'approve' ? { note: text } : { reason: text };
       const data = await api(`/api/admin/unpaid-applications/${detail.application.id}/${dialog}`, { method: 'POST', body: JSON.stringify(body) });
@@ -158,7 +183,7 @@ export const AdminUnpaidApplicationsPanel: React.FC<Props> = ({ token, onUnautho
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button type="button" onClick={() => { setDetail(null); setMessage(null); }} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer">
+          <button type="button" onClick={() => { closePass(); setDetail(null); setMessage(null); }} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer">
             <ArrowLeft className="w-3.5 h-3.5" /> Back to site visit pass applications
           </button>
           {pending && (
@@ -198,6 +223,27 @@ export const AdminUnpaidApplicationsPanel: React.FC<Props> = ({ token, onUnautho
               <Field label="Approved" value={`${ist(b.approved_at)} by ${b.approved_by}`} />
             </dl>
             <p className="mt-3 text-[11px] text-emerald-900">Recorded as a booking with payment status UNPAID. No payment has been received and no payment receipt exists. It is not part of payment verification.</p>
+            <button type="button" onClick={pass ? closePass : openPass} disabled={passLoading}
+              className="mt-4 px-4 py-2 rounded-lg bg-[#b87e2b] hover:bg-[#a66f24] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
+              <Download className="w-4 h-4" /><span>{passLoading ? 'Loading pass…' : pass ? 'Hide Pass' : 'View / Download Pass'}</span>
+            </button>
+          </section>
+        )}
+
+        {b && pass && (
+          <section id="admin-entry-pass-view" className="scroll-mt-24">
+            <div className="mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200">
+              <div>
+                <p className="text-sm font-bold text-[#0f5973]">Site Visit Entry Pass — {pass.pass_number}</p>
+                <p className="text-[11px] text-slate-500">The same pass the visitor downloads. Opens the browser's print window (A4); choose "Save as PDF" to download.</p>
+              </div>
+              <button type="button" onClick={startPassPrint}
+                className="px-4 py-2 rounded-lg bg-[#0f5973] hover:bg-[#0c4c62] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer">
+                <Printer className="w-4 h-4" /><span>Print / Save as PDF</span>
+              </button>
+            </div>
+            <div className="max-w-3xl mx-auto"><EntryPassDocument pass={pass} /></div>
+            <EntryPassPrintCopy pass={pass} />
           </section>
         )}
 
