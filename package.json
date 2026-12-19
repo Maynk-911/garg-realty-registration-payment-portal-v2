@@ -26,7 +26,8 @@
     "test:body-parsing": "tsx tests/body_parsing_test.ts",
     "test:cp-track": "tsx tests/cp_track_test.ts",
     "test:unpaid": "tsx tests/unpaid_booking_test.ts",
-    "test:webhook-disabled": "tsx tests/webhook_disabled_test.ts"
+    "test:webhook-disabled": "tsx tests/webhook_disabled_test.ts",
+    "test:admin-receipt": "tsx tests/admin_receipt_test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

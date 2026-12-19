@@ -28,6 +28,8 @@ import { getPaymentStatusLabel, PANGOT_ID, DHOLERA_ID } from '../bookingOptions.
 import { AdminProjectsPanel } from '../components/AdminProjectsPanel.js';
 import { AdminCpPanel } from '../components/AdminCpPanel.js';
 import { AdminUnpaidApplicationsPanel } from '../components/AdminUnpaidApplicationsPanel.js';
+// The same verified receipt component the customer sees (Track Booking / payment status page)
+import { BookingFormReceipt, ReceiptPrintCopy, useReceiptPrint, VerifiedReceipt } from '../components/BookingFormReceipt.js';
 import { googleSignIn, initAuth, logoutGoogle, getAccessToken } from '../lib/googleAuth.js';
 
 interface AdminDashboardProps {
@@ -197,6 +199,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
   const [selectedReg, setSelectedReg] = useState<Registration | null>(null);
   const [selectedPayments, setSelectedPayments] = useState<PaymentRecord[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  // Verified payment receipt of the open booking (issued by the server only after payment verification)
+  const [adminReceipt, setAdminReceipt] = useState<VerifiedReceipt | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const { startPrint: startReceiptPrint, endPrint: endReceiptPrint } = useReceiptPrint();
+  // Opening another booking, or closing the modal, always drops the previous receipt
+  useEffect(() => {
+    endReceiptPrint();
+    setAdminReceipt(null);
+    setReceiptError(null);
+  }, [selectedReg?.id, endReceiptPrint]);
+  const receiptEligible = (r: Registration) => r.payment_status === 'PAID' && Boolean(r.payment_verified_at && r.payment_verified_by);
+  const openAdminReceipt = async (regId: string) => {
+    if (receiptLoading) return;
+    setReceiptLoading(true);
+    setReceiptError(null);
+    try {
+      const res = await fetch(`/api/admin/registration/${encodeURIComponent(regId)}/receipt`, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 401) return handleLogout();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.receipt) throw new Error(data.error || 'The receipt could not be loaded.');
+      setAdminReceipt(data.receipt);
+      setTimeout(() => document.getElementById('admin-paid-receipt-view')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    } catch (e: any) {
+      setReceiptError(e.message);
+    } finally {
+      setReceiptLoading(false);
+    }
+  };
   const [integrations, setIntegrations] = useState<any>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -1526,6 +1557,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
                   </button>
                 </div>
               </div>
+
+              {/* Verified payment receipt: only for a verified payment (same rule as the customer's receipt) */}
+              {receiptEligible(selectedReg) && (
+                <div className="p-4 bg-emerald-50 rounded-lg border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-emerald-700">Verified Payment Receipt</span>
+                    <p className="text-[11px] text-emerald-900 mt-0.5">The same official receipt the customer downloads from Track Booking.</p>
+                  </div>
+                  <button
+                    onClick={() => (adminReceipt ? setAdminReceipt(null) : openAdminReceipt(selectedReg.id))}
+                    disabled={receiptLoading}
+                    className="px-3 py-1.5 bg-[#b87e2b] hover:bg-[#a66f24] text-white rounded font-semibold transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{receiptLoading ? 'Loading receipt…' : adminReceipt ? 'Hide Receipt' : 'View / Download Receipt'}</span>
+                  </button>
+                  {receiptError && <p className="w-full text-rose-700 text-[11px]">{receiptError}</p>}
+                </div>
+              )}
+              {adminReceipt && receiptEligible(selectedReg) && (
+                <div id="admin-paid-receipt-view" className="scroll-mt-20">
+                  <BookingFormReceipt
+                    registration={selectedReg}
+                    payment={selectedPayments[selectedPayments.length - 1]}
+                    verified={{ receipt: adminReceipt, loading: false }}
+                    onPrint={startReceiptPrint}
+                  />
+                  <ReceiptPrintCopy
+                    registration={selectedReg}
+                    payment={selectedPayments[selectedPayments.length - 1]}
+                    verified={{ receipt: adminReceipt, loading: false }}
+                  />
+                </div>
+              )}
 
               {/* No UTR on file: let the admin record one from the customer's payment receipt */}
               {!selectedReg.utr_number && ['INITIATED', 'PENDING', 'PAYMENT_PROCESSING', 'FAILED'].includes(selectedReg.payment_status) && (

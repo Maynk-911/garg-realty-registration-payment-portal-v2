@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Registration, PaymentRecord } from '../types.js';
 import { BrandLogo } from './BrandLogo.js';
-import { getPaymentStatusLabel, PANGOT_ID } from '../bookingOptions.js';
+import { getPaymentStatusLabel } from '../bookingOptions.js';
 import { CheckCircle2, Printer, Download, ShieldCheck } from 'lucide-react';
 
 /** Final receipt as issued by the server (GET /api/registration/:id/receipt), only after admin verification. */
@@ -38,13 +39,33 @@ export function useVerifiedReceipt(registration: Registration | null) {
   return state;
 }
 
+/** Terms and Conditions printed on every paid registration receipt (all projects), exactly as approved */
+export const PAID_RECEIPT_TERMS: { title: string; text: string }[] = [
+  {
+    title: 'Token Refund Policy (Pre-Visit Cancellation):',
+    text: 'The token amount shall be fully refundable if the booking is cancelled within 15 days of token payment, provided the cancellation is made prior to the site visit.'
+  },
+  {
+    title: 'Payment Schedule:',
+    text: 'The full payment shall be completed by the buyer in accordance with the mutually agreed payment schedule and applicable booking terms.'
+  },
+  {
+    title: 'Post-Visit Cancellation & Refund Policy:',
+    text: 'In case of cancellation of booking after the site visit, the token amount shall be partially refundable after deduction of ₹13,000 (Rupees Thirteen Thousand Only) or such other deduction amount as discussed and mutually agreed between the buyer and the management.'
+  },
+  {
+    title: 'Delayed Payment & Booking Cancellation:',
+    text: 'Management reserves the right to cancel the booking in case of failure to complete the agreed payment obligations within 15 days after the site visit, subject to the applicable booking terms and conditions.'
+  }
+];
+
 interface BookingFormReceiptProps {
   registration: Registration;
   payment?: PaymentRecord | null;
   onPrint?: () => void;
   /** Pass when the parent already asked the server; otherwise the component asks itself. */
   verified?: { receipt: VerifiedReceipt | null; loading: boolean };
-  /** The booking's own project refund policy (Pangot's existing wording is used for Pangot bookings) */
+  /** No longer printed: every receipt now carries PAID_RECEIPT_TERMS (kept so existing callers need no change) */
   refundPolicy?: string;
 }
 
@@ -52,8 +73,7 @@ export const BookingFormReceipt: React.FC<BookingFormReceiptProps> = ({
   registration,
   payment,
   onPrint,
-  verified,
-  refundPolicy
+  verified
 }) => {
   const own = useVerifiedReceipt(verified ? null : registration);
   const { receipt, loading: receiptLoading } = verified || own;
@@ -207,21 +227,10 @@ export const BookingFormReceipt: React.FC<BookingFormReceiptProps> = ({
           </div>
         </div>
 
-        {/* 3. ROI */}
+        {/* 3. PAYMENT TERMS */}
         <div className="mb-4">
           <div className="bg-[#0f5973] text-white font-bold text-xs uppercase px-3 py-1.5 tracking-wide">
-            3. ROI
-          </div>
-          <div className="border border-slate-300 border-t-0 px-3 py-1.5 flex items-center">
-            <span className="font-semibold text-slate-600 w-32">ROI</span>
-            <span className="font-bold text-slate-900">{registration.roi_percentage > 0 ? `${registration.roi_percentage}% per annum (Targeted)` : 'Not applicable'}</span>
-          </div>
-        </div>
-
-        {/* 4. PAYMENT TERMS */}
-        <div className="mb-4">
-          <div className="bg-[#0f5973] text-white font-bold text-xs uppercase px-3 py-1.5 tracking-wide">
-            4. PAYMENT TERMS
+            3. PAYMENT TERMS
           </div>
           <div className="border border-slate-300 border-t-0 divide-y divide-slate-200">
             <div className="grid grid-cols-1 sm:grid-cols-4 px-3 py-1.5 items-center">
@@ -246,10 +255,10 @@ export const BookingFormReceipt: React.FC<BookingFormReceiptProps> = ({
           </div>
         </div>
 
-        {/* 5. DOCUMENTS SUBMITTED */}
+        {/* 4. DOCUMENTS SUBMITTED */}
         <div className="mb-4">
           <div className="bg-[#0f5973] text-white font-bold text-xs uppercase px-3 py-1.5 tracking-wide">
-            5. DOCUMENTS SUBMITTED
+            4. DOCUMENTS SUBMITTED
           </div>
           <div className="border border-slate-300 border-t-0 px-3 py-2 flex flex-wrap items-center gap-6">
             <label className="flex items-center gap-2">
@@ -282,24 +291,25 @@ export const BookingFormReceipt: React.FC<BookingFormReceiptProps> = ({
           </div>
         </div>
 
-        {/* 6. TERMS AND CONDITIONS (Exact text from PDF) */}
-        <div className="mb-4">
+        {/* 5. TERMS AND CONDITIONS (same four clauses on every paid receipt); kept whole on one printed page */}
+        <div className="mb-4 break-inside-avoid">
           <div className="bg-[#0f5973] text-white font-bold text-xs uppercase px-3 py-1.5 tracking-wide">
-            6. TERMS AND CONDITIONS
+            5. TERMS AND CONDITIONS
           </div>
-          <div className="border border-slate-300 border-t-0 p-3 space-y-1 text-slate-700 text-xs">
-            {registration.project_id === PANGOT_ID || !registration.project_id
-              ? <p>• The token amount is fully-refundable if booking get cancel within 15 days.</p>
-              : refundPolicy && <p className="whitespace-pre-line">• {refundPolicy}</p>}
-            <p>• Full payment must be completed within the agreed schedule.</p>
-            <p>• Management reserves the right to cancel bookings in case of delayed payments.</p>
-          </div>
+          <ol className="border border-slate-300 border-t-0 p-3 space-y-2.5 text-slate-700 text-xs list-none">
+            {PAID_RECEIPT_TERMS.map((term, i) => (
+              <li key={term.title} className="break-inside-avoid">
+                <p className="font-bold text-[#0f5973]">{i + 1}. {term.title}</p>
+                <p className="mt-0.5 leading-relaxed">{term.text}</p>
+              </li>
+            ))}
+          </ol>
         </div>
 
-        {/* 7. DECLARATION AND SIGNATURE */}
+        {/* 6. DECLARATION AND SIGNATURE */}
         <div className="mb-6">
           <div className="bg-[#0f5973] text-white font-bold text-xs uppercase px-3 py-1.5 tracking-wide">
-            7. DECLARATION AND SIGNATURE
+            6. DECLARATION AND SIGNATURE
           </div>
           <div className="border border-slate-300 border-t-0 p-3">
             <p className="text-xs text-slate-700 mb-6 italic">
@@ -425,3 +435,36 @@ const PaymentAcknowledgement: React.FC<{ registration: Registration; checking: b
     </div>
   );
 };
+
+// ---------- receipt-only printing (admin panel: Print / Download PDF) ----------
+// The customer pages print the whole page with window.print(), as before. In the admin panel the receipt sits in a
+// modal on top of the dashboard, so it is printed from a copy rendered directly under <body>: while <body> has
+// RECEIPT_PRINT_CLASS, index.css hides everything else. The receipt itself is the same BookingFormReceipt component,
+// with the browser's own page settings (exactly like the customer's printout).
+const RECEIPT_PRINT_CLASS = 'printing-paid-receipt';
+
+/** Copy of the receipt rendered as a direct child of <body>: hidden on screen, the only thing printed while printing */
+export const ReceiptPrintCopy: React.FC<BookingFormReceiptProps> = props =>
+  createPortal(<div className="paid-receipt-print-root"><BookingFormReceipt {...props} /></div>, document.body);
+
+/** Start / end receipt-only printing. The class is removed on 'afterprint' (and when the component unmounts). */
+export function useReceiptPrint() {
+  const cleanup = useRef<(() => void) | null>(null);
+  const endPrint = useCallback(() => {
+    cleanup.current?.();
+    cleanup.current = null;
+    document.body.classList.remove(RECEIPT_PRINT_CLASS);
+  }, []);
+  const startPrint = useCallback(async () => {
+    // The logo must have loaded, or the PDF would be saved without it
+    const images = [...document.querySelectorAll<HTMLImageElement>('.paid-receipt-print-root img')];
+    await Promise.all(images.map(img => img.decode().catch(() => undefined)));
+    endPrint(); // a repeated click never stacks listeners
+    window.addEventListener('afterprint', endPrint);
+    cleanup.current = () => window.removeEventListener('afterprint', endPrint);
+    document.body.classList.add(RECEIPT_PRINT_CLASS);
+    window.print();
+  }, [endPrint]);
+  useEffect(() => endPrint, [endPrint]);
+  return { startPrint, endPrint };
+}

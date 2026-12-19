@@ -901,19 +901,22 @@ app.get('/api/registration/:id/receipt', throttleLookups, async (req: Request, r
       paymentStatus: registration.payment_status
     });
   }
+  res.json({ receipt: buildPaidReceipt(registration) });
+});
+
+/** Receipt facts of an admin-verified booking (shared by the customer route above and the admin route) */
+function buildPaidReceipt(registration: Registration) {
   const amountReceived = registration.total_payment_received || registration.total_payable;
   const facts = [registration.registration_number, registration.utr_number || '', amountReceived, registration.payment_verified_at].join('|');
-  res.json({
-    receipt: {
-      receipt_number: `RCPT-${registration.registration_number}`,
-      registration_number: registration.registration_number,
-      amount_received: amountReceived,
-      utr_number: registration.utr_number || null,
-      payment_verified_at: registration.payment_verified_at,
-      verification_code: crypto.createHmac('sha256', `receipt:${ADMIN_SECRET}`).update(facts).digest('hex').slice(0, 16).toUpperCase()
-    }
-  });
-});
+  return {
+    receipt_number: `RCPT-${registration.registration_number}`,
+    registration_number: registration.registration_number,
+    amount_received: amountReceived,
+    utr_number: registration.utr_number || null,
+    payment_verified_at: registration.payment_verified_at,
+    verification_code: crypto.createHmac('sha256', `receipt:${ADMIN_SECRET}`).update(facts).digest('hex').slice(0, 16).toUpperCase()
+  };
+}
 
 app.get('/api/registration/:id', throttleLookups, async (req: Request, res: Response) => {
   const id = req.params.id.trim();
@@ -1388,6 +1391,27 @@ app.get('/api/admin/registration/:id', authenticateAdmin, async (req: Request, r
   });
 
   res.json({ registration, payments });
+});
+
+// Admin: the same verified payment receipt the customer gets (Registrations & Leads > View > View / Download Receipt).
+// Same eligibility (isAdminVerified) and the same buildPaidReceipt(); the admin sign-in replaces the customer lookup.
+app.get('/api/admin/registration/:id/receipt', authenticateAdmin, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const id = req.params.id.trim();
+  const registration = await db.getRegistration(id) || await db.getRegistrationByNumber(id.toUpperCase());
+  if (!registration) return res.status(404).json({ error: 'Registration not found' });
+  if (!isAdminVerified(registration)) {
+    return res.status(409).json({ error: 'A verified payment receipt exists only after the payment has been verified.', paymentStatus: registration.payment_status });
+  }
+  const receipt = buildPaidReceipt(registration);
+  await db.logAudit({
+    admin_id: (req as any).adminUser.id,
+    action: 'PAID_RECEIPT_ISSUED_BY_ADMIN',
+    entity_type: 'REGISTRATION',
+    entity_id: registration.id,
+    new_value: { registration_number: registration.registration_number, receipt_number: receipt.receipt_number, admin_email: (req as any).adminUser.email }
+  });
+  res.json({ receipt });
 });
 
 // Admin Update Registration Status

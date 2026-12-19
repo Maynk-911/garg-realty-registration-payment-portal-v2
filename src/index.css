@@ -91,6 +91,21 @@
   display: none;
 }
 
+/* Paid registration receipt printed from the admin panel (see useReceiptPrint): while body.printing-paid-receipt is set,
+   only the receipt print copy is printed, with the browser's own page settings (as on the customer pages). */
+@media print {
+  body.printing-paid-receipt > *:not(.paid-receipt-print-root) {
+    display: none !important;
+  }
+  body.printing-paid-receipt > .paid-receipt-print-root {
+    display: block !important;
+  }
+}
+/* The receipt print copy is never shown on screen */
+.paid-receipt-print-root {
+  display: none;
+}
+
 /* Official Google Sign-In Button Styles */
 .gsi-material-button {
   -moz-user-select: none;
