@@ -203,12 +203,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
   const [adminReceipt, setAdminReceipt] = useState<VerifiedReceipt | null>(null);
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+  // "Gateway Orders & Attempts": for a verified booking, earlier test/unsuccessful attempts are collapsed (still one click away)
+  const [showAllAttempts, setShowAllAttempts] = useState(false);
   const { startPrint: startReceiptPrint, endPrint: endReceiptPrint } = useReceiptPrint();
   // Opening another booking, or closing the modal, always drops the previous receipt
   useEffect(() => {
     endReceiptPrint();
     setAdminReceipt(null);
     setReceiptError(null);
+    setShowAllAttempts(false);
   }, [selectedReg?.id, endReceiptPrint]);
   const receiptEligible = (r: Registration) => r.payment_status === 'PAID' && Boolean(r.payment_verified_at && r.payment_verified_by);
   const openAdminReceipt = async (regId: string) => {
@@ -1678,8 +1681,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
               {/* Gateway Orders & Transactions */}
               <div>
                 <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500 mb-2">3. Gateway Orders & Attempts</h4>
+                {(() => {
+                  // Verified booking: show the successful (PAID) payment; earlier test/unsuccessful attempts are collapsed.
+                  // Display only: every record is kept and can be shown. Unverified bookings always show every attempt.
+                  const paidAttempts = selectedPayments.filter(p => p.payment_status === 'PAID');
+                  const collapse = selectedReg.payment_status === 'PAID' && paidAttempts.length > 0 && paidAttempts.length < selectedPayments.length;
+                  const hiddenCount = selectedPayments.length - paidAttempts.length;
+                  const visibleAttempts = collapse && !showAllAttempts ? paidAttempts : selectedPayments;
+                  return (
                 <div className="space-y-2">
-                  {selectedPayments.map(p => (
+                  {visibleAttempts.map(p => (
                     <div key={p.id} className="p-3 bg-slate-50 rounded-lg border border-slate-100 flex items-center justify-between">
                       <div>
                         <div className="flex items-center gap-2">
@@ -1696,7 +1707,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
                       </div>
                     </div>
                   ))}
+                  {collapse && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllAttempts(v => !v)}
+                      className="text-[11px] font-semibold text-[#0f5973] underline cursor-pointer"
+                    >
+                      {showAllAttempts
+                        ? 'Hide test / unsuccessful attempts'
+                        : `Show ${hiddenCount} test / unsuccessful attempt${hiddenCount === 1 ? '' : 's'}`}
+                    </button>
+                  )}
                 </div>
+                  );
+                })()}
               </div>
 
               {/* Attribution */}
